@@ -279,4 +279,42 @@ assert.match(mmCanvasFolded, /data-mm-fold="branch-binaries" aria-expanded="fals
 vm.runInContext(`toggleMindMapFold('branch-binaries')`, context);
 assert.match(element('mindmapCanvas').innerHTML, /data-mm-select="bin-0-entropy"/);
 
-console.log('Frontend: all Ollama, Attacker Exchange caught-binary, per-tab clean URL routing, and Attack Mind Map pilot checks passed.');
+// The tree previews a captured reply, and selecting it shows the unabridged output.
+context.replySession = {
+    ...binarySession,
+    Timeline: [],
+    Commands: [
+        { Command: 'pwd', HasResponse: true, Response: `/home/test\n<img src=x>\n${'x'.repeat(150)}\nend of reply`, ResponseSource: 'cache' },
+        { Command: 'true', HasResponse: true, Response: '' },
+        { Command: 'whoami', HasResponse: false },
+    ].map((command, i) => ({ ...command, MessageNumber: i + 1, ExchangeId: `reply:${i}`, Timestamp: `2026-11-25T01:08:0${i}Z` })),
+};
+vm.runInContext(`
+    window.cachedBinaries = [];
+    renderDashboard({ TotalSessions: 1, TotalCommands: 3 }, { TotalEvents: 0, EventCounts: {} }, [], {}, [replySession]);
+    mindmapFilter = 'all';
+    mindmapSessionId = null;
+    setupMindMap(sessionModels);
+`, context);
+const replyTree = element('mindmapCanvas').innerHTML;
+assert.match(replyTree, /class="mm-node-reply">\/home\/test &lt;img src=x&gt; x+\.\.\.<\/span>/);
+assert.ok(!replyTree.includes('<img src=x'));
+assert.ok(!replyTree.includes('end of reply'));
+assert.match(replyTree, /class="mm-node-reply">\(no visible output\)/);
+assert.match(replyTree, /class="mm-node-title">No Recorded Reply/);
+vm.runInContext(`selectMindMapNode('cmd-0-reply')`, context);
+const replyInspector = element('mindmapInspector').innerHTML;
+assert.match(replyInspector, /Captured Reply/);
+assert.match(replyInspector, /<pre>\/home\/test\n&lt;img src=x&gt;\nx{150}\nend of reply<\/pre>/);
+
+// Origin marker hit areas are separate from the visible dots, labels, and vector lines.
+vm.runInContext(`
+    sessionModels[0].location = { country: 'Test & Country', latitude: 0, longitude: 0 };
+    renderAttackMap(sessionModels);
+`, context);
+const originMap = element('attackMap').innerHTML;
+assert.match(originMap, /<title>Test &amp; Country \/ 1 sessions \/ 3 commands \/ 1 source IPs<\/title>/);
+assert.match(originMap, /<circle class="map-origin-dot" cx="500\.00" cy="240\.00" r="2\.8"/);
+assert.match(originMap, /<circle class="map-origin-hit" cx="500\.00" cy="240\.00" r="8\.0" fill="transparent"/);
+
+console.log('Frontend: all Ollama, Attacker Exchange, routing, Attack Mind Map, and Origin Vectors checks passed.');
