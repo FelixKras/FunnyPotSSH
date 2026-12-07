@@ -6,12 +6,13 @@ scope: project
 status: approved-by-request
 created_at: 2026-07-12
 author: Forge
-updated_at: 2026-09-25
+updated_at: 2026-12-07
 reviewer: Kilo
 source_refs:
   - FunnyPot/Program.cs
   - FunnyPot.Tests/UnitTests.cs
   - config/app-config.yaml
+  - .memory-plane/artifacts/fixed-delayed-ssh-slot-release-after-peer-eof-54bd00.md
 ---
 
 # SSH Session And Attacker Interaction Flow
@@ -22,7 +23,8 @@ FunnyPot models an SSH honeypot session as a connection session plus one or more
 
 - `StartSshServer` binds the configured port and banner, adds an RSA host key, and registers `OnConnectionAccepted`.
 - `OnConnectionAccepted` allocates a `sessionKey`, captures the remote endpoint and selected banner, enforces `MaxSessions` with a semaphore, logs `session_start`, and registers service handlers.
-- On disconnect, it logs `session_end`, removes per-connection dictionaries, decrements active connection count, and releases the connection semaphore.
+- On disconnect, it releases the connection semaphore, removes per-connection state, and logs `session_end` once. A 250 ms monitor checks for peer EOF without consuming SSH data and closes the transport before releasing the slot if FxSsh has not already handled the disconnect.
+- The local deployment uses `MAX_SESSIONS=1`. A second connection is rejected while that slot is genuinely occupied; repeated pre-banner closes can be diagnosed by correlating the app's `no SSH slot available` and `released slot` messages. Container health does not exercise SSH negotiation.
 
 ## Authentication Flow
 

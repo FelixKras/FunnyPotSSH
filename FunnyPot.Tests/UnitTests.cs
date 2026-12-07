@@ -1,6 +1,41 @@
 using Xunit;
+using System.Net;
+using System.Net.Sockets;
 
 namespace FunnyPot.Tests;
+
+public class SshPeerCloseTests
+{
+    [Fact]
+    public async Task DetectsEofWithoutClosingIdleTransportOrConsumingPendingData()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            using var client = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            await client.ConnectAsync(listener.LocalEndpoint, timeout.Token);
+            using var server = await listener.AcceptSocketAsync(timeout.Token);
+            Assert.False(await Program.IsSshPeerClosedAsync(server));
+
+            await client.SendAsync(new byte[] { 42 }.AsMemory(), SocketFlags.None, timeout.Token);
+            client.Shutdown(SocketShutdown.Send);
+            Assert.True(server.Poll(1_000_000, SelectMode.SelectRead));
+            Assert.False(await Program.IsSshPeerClosedAsync(server));
+
+            var buffer = new byte[1];
+            Assert.Equal(1, await server.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, timeout.Token));
+            Assert.Equal((byte)42, buffer[0]);
+            Assert.True(server.Poll(1_000_000, SelectMode.SelectRead));
+            Assert.True(await Program.IsSshPeerClosedAsync(server));
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+}
 
 public class InputValidatorTests
 {

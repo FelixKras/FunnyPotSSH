@@ -66,3 +66,7 @@
 {"event": "approved", "id": "mp-20261129-d8316922f4", "path": ".memory-plane/artifacts/stable-origin-vectors-hover-and-inline-attack-mind-map-replies-6922f4.md", "reviewer": "Forge", "ts": "2026-11-29T12:46:55.347268Z"}
 {"actor": "Forge", "event": "proposed", "id": "mp-20261129-24350dfa79", "path": ".memory-plane/proposals/origin-vectors-and-attack-mind-map-reply-fixes-deployed-0dfa79.md", "ts": "2026-11-29T12:50:28.800769Z"}
 {"event": "approved", "id": "mp-20261129-24350dfa79", "path": ".memory-plane/artifacts/origin-vectors-and-attack-mind-map-reply-fixes-deployed-0dfa79.md", "reviewer": "Forge", "ts": "2026-11-29T12:50:28.811059Z"}
+{"actor": "Kilo", "event": "proposed", "id": "mp-20261207-bc2e9d0257", "path": ".memory-plane/proposals/public-ssh-forwarding-verified-intermittent-pre-banner-closes-al-9d0257.md", "ts": "2026-12-07T16:50:19.060947Z"}
+{"event": "approved", "id": "mp-20261207-bc2e9d0257", "path": ".memory-plane/artifacts/public-ssh-forwarding-verified-intermittent-pre-banner-closes-al-9d0257.md", "reviewer": "Kilo", "ts": "2026-12-07T16:50:19.074003Z"}
+{"actor": "Kilo", "event": "proposed", "id": "mp-20261207-7ab454bd00", "path": ".memory-plane/proposals/fixed-delayed-ssh-slot-release-after-peer-eof-54bd00.md", "ts": "2026-12-07T16:56:23.200323Z"}
+{"event": "approved", "id": "mp-20261207-7ab454bd00", "path": ".memory-plane/artifacts/fixed-delayed-ssh-slot-release-after-peer-eof-54bd00.md", "reviewer": "Kilo", "ts": "2026-12-07T16:56:23.214418Z"}

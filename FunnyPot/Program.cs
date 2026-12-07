@@ -53,6 +53,7 @@ class Program
     static readonly ConcurrentDictionary<string, ShellSessionAnalytics> ShellAnalyticsBySession = new(StringComparer.OrdinalIgnoreCase);
     static SemaphoreSlim ConnectionLimit = new(MaxSessions, MaxSessions);
     static readonly FieldInfo? SessionSocketField = typeof(Session).GetField("_socket", BindingFlags.Instance | BindingFlags.NonPublic);
+    static readonly ConcurrentDictionary<string, (Socket Socket, Action Close)> MonitoredSshConnections = new();
 
     static List<string> BannerPool = new() { SshBanner };
     static volatile int _currentBannerIndex = 0;
@@ -304,6 +305,7 @@ class Program
         var initialBanner = BannerPool.Count > 0 ? BannerPool[0] : SshBanner;
         _currentBanner = initialBanner;
         StartSshServer(initialBanner, SshPort);
+        var sshCleanupTask = ReapClosedSshConnectionsAsync(ApplicationStopping.Token);
         _ = ServeHealthAsync(ApplicationStopping.Token);
 
         using var ollama = Environment.GetEnvironmentVariable("OLLAMA_HONEYPOT_ENABLED") == "false" ? null :
@@ -351,6 +353,7 @@ class Program
         ApplicationStopping.Token.WaitHandle.WaitOne();
         Volatile.Write(ref _sshReady, 0);
         rotationTimer?.Dispose();
+        sshCleanupTask.GetAwaiter().GetResult();
         _sshServer?.Stop();
         ollamaTask?.GetAwaiter().GetResult();
         publicationTask.GetAwaiter().GetResult();
@@ -426,13 +429,14 @@ class Program
         {
             // FxSsh raises ConnectionAccepted before key exchange, so SessionId and services are not ready yet.
             var sessionKey = Guid.NewGuid().ToString("N")[..16];
-            var remoteEndpoint = GetRemoteEndpoint(session);
+            var socket = SessionSocketField?.GetValue(session) as Socket;
+            var remoteEndpoint = GetRemoteEndpoint(socket);
             var connectionStartedAt = DateTime.UtcNow;
             var sshBanner = GetBannerForSession(session);
 
             if (!ConnectionLimit.Wait(0))
             {
-                Logger.LogMsg($"Connection rejected (max {MaxSessions}) from {remoteEndpoint}");
+                Logger.LogMsg($"Connection rejected (max {MaxSessions}) from {remoteEndpoint}; no SSH slot available");
                 session.Disconnect(DisconnectReason.TooManyConnections, "Too many connections");
                 return;
             }
@@ -440,8 +444,29 @@ class Program
             Interlocked.Increment(ref _activeConnections);
 
             var connectionReleased = 0;
-            session.Disconnected += (_, _) =>
+            void CompleteConnection(bool peerClosed)
             {
+                if (Interlocked.Exchange(ref connectionReleased, 1) != 0)
+                    return;
+
+                MonitoredSshConnections.TryRemove(sessionKey, out _);
+                // Close the transport before freeing the slot. FxSsh 1.3.0 can
+                // keep polling EOF for 30 seconds before raising Disconnected.
+                try
+                {
+                    if (peerClosed)
+                        socket?.Dispose();
+                }
+                finally
+                {
+                    ConnectionCommandCounts.TryRemove(sessionKey, out _);
+                    LastCommandEndedAt.TryRemove(sessionKey, out _);
+                    Interlocked.Decrement(ref _activeConnections);
+                    ConnectionLimit.Release();
+                }
+
+                if (peerClosed)
+                    Logger.LogMsg($"SSH peer closed [{sessionKey}]; released slot (stage: {(session.SessionId != null ? "key-exchanged" : session.ClientVersion != null ? "key-exchange" : "identification")})");
                 Logger.LogYaml("session_end", new SessionLogEntry
                 {
                     Timestamp = DateTime.UtcNow,
@@ -453,14 +478,8 @@ class Program
                     DurationSeconds = (DateTime.UtcNow - connectionStartedAt).TotalSeconds
                 });
 
-                if (Interlocked.Exchange(ref connectionReleased, 1) == 0)
-                {
-                    ConnectionCommandCounts.TryRemove(sessionKey, out _);
-                    LastCommandEndedAt.TryRemove(sessionKey, out _);
-                    Interlocked.Decrement(ref _activeConnections);
-                    ConnectionLimit.Release();
-                }
-            };
+            }
+            session.Disconnected += (_, _) => CompleteConnection(peerClosed: false);
 
             Logger.LogMsg($"Connection accepted [{sessionKey}] from {remoteEndpoint} banner: {sshBanner}");
             Logger.LogYaml("session_start", new SessionLogEntry
@@ -480,6 +499,11 @@ class Program
                 else if (service is ConnectionService conn)
                     SetupShell(conn, sessionKey, remoteEndpoint, connectionStartedAt, sshBanner);
             };
+
+            if (socket != null)
+                MonitoredSshConnections[sessionKey] = (socket, () => CompleteConnection(peerClosed: true));
+            else
+                Logger.LogMsg($"SSH transport unavailable for close monitoring [{sessionKey}]");
         }
         finally
         {
@@ -487,13 +511,46 @@ class Program
         }
     }
 
-    static string GetRemoteEndpoint(Session session)
+    static async Task ReapClosedSshConnectionsAsync(CancellationToken stopping)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stopping))
+            {
+                foreach (var connection in MonitoredSshConnections.Values)
+                {
+                    if (await IsSshPeerClosedAsync(connection.Socket))
+                        connection.Close();
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+    }
+
+    internal static async ValueTask<bool> IsSshPeerClosedAsync(Socket socket)
     {
         try
         {
-            if (SessionSocketField?.GetValue(session) is Socket socket)
-                return socket.RemoteEndPoint?.ToString() ?? "unknown";
-         }
+            if (!socket.Poll(0, SelectMode.SelectRead) || socket.Available != 0)
+                return false;
+
+            // Readability can also mean data that FxSsh has just consumed.
+            // A bounded one-byte peek confirms EOF without stealing data.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(25));
+            return await socket.ReceiveAsync(new byte[1].AsMemory(), SocketFlags.Peek, timeout.Token) == 0;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (ObjectDisposedException) { return true; }
+        catch (SocketException) { return true; }
+    }
+
+    static string GetRemoteEndpoint(Socket? socket)
+    {
+        try
+        {
+            return socket?.RemoteEndPoint?.ToString() ?? "unknown";
+        }
          catch (Exception ex)
          {
              Logger.LogMsg($"Error getting remote endpoint: {ex.Message}");
