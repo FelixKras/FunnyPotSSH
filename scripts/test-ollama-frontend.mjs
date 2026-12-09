@@ -20,6 +20,26 @@ const context = vm.createContext({
 });
 // Suppress only the initial dashboard load; exercise the production tab functions.
 vm.runInContext(script.replace(/\bloadDashboard\(\);/g, ''), context);
+context.sshSessions = [
+    { client: 'SSH-2.0-Go', sshBanner: 'server-only' },
+    { client: 'pending', timeline: [{ data: { ClientVersion: 'SSH-2.0-Go' } }, { data: { ClientVersion: 'SSH-2.0-Go' } }] },
+    { client: 'SSH-2.0-<mock>' }, { client: 'unknown' },
+];
+vm.runInContext('renderSshClients(sshSessions)', context);
+const sshClients = element('sshClientBars').innerHTML;
+assert.equal((sshClients.match(/class="bar-row"/g) || []).length, 2);
+assert.match(sshClients, /Client: SSH-2\.0-Go[\s\S]*?<strong>2<\/strong>/);
+assert.match(sshClients, /SSH-2\.0-&lt;mock&gt;/);
+assert.match(sshClients, /<summary>Client: SSH-2\.0-Go<\/summary>/);
+assert.match(sshClients, /Go SSH library/);
+assert.match(sshClients, /No specific client profile/);
+for (const [id, expected] of [['OpenSSH_for_Windows_8.1', /PowerShell/], ['OpenSSH-keyscan', /host-key collection/], ['OpenSSH_9.2p1', /command-line SSH/], ['PuTTY_Release_0.84', /interactive terminal/], ['Nmap-SSH2-Hostkey', /host-key collection/], ['AsyncSSH_2.1.0', /Python library/], ['libssh2_1.11.1', /embedded/]]) {
+    context.clientId = `SSH-2.0-${id}`;
+    assert.match(vm.runInContext('describeSshClient(clientId)', context), expected);
+}
+assert.doesNotMatch(sshClients, /server-only|pending|unknown/);
+vm.runInContext('renderSshClients([])', context);
+assert.match(element('sshClientBars').innerHTML, /No Client signals/);
 const connections = Array.from({ length: 30 }, (_, i) => ({
     Id: String(i), Timestamp: '2026-11-12T00:00:00Z', Peer: `203.0.113.1:${1000 + i}`,
     Method: 'POST', Path: '/api/chat', Status: i === 0 ? 429 : 200,
@@ -269,7 +289,7 @@ vm.runInContext(`selectMindMapNode('bin-0-strings')`, context);
 assert.ok(!element('mindmapInspector').innerHTML.includes('<img src=x'));
 assert.match(element('mindmapInspector').innerHTML, /&lt;img src=x/);
 vm.runInContext(`selectMindMapNode('origin-client')`, context);
-assert.match(element('mindmapInspector').innerHTML, /Go standard crypto\/ssh client/);
+assert.match(element('mindmapInspector').innerHTML, /Go SSH library/);
 
 // Folding a branch hides its children and shows collapsed descendant count; unfolding restores them.
 vm.runInContext(`toggleMindMapFold('branch-binaries')`, context);
